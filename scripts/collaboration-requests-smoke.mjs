@@ -69,3 +69,8 @@ assert.ok(source.includes("referralDepartmentLabels={support:'پشتیبانی',
 assert.ok(source.includes("referralSelect.required=active"));
 assert.ok(source.includes("else d.referral_department=null"));
 assert.ok(source.includes('data-view="referral"'));
+
+assert.ok(source.includes('id="cr-owner-filter"'), "manager display scope must use a separate owner selector");
+assert.ok(source.includes("String(r.owner_auth_id)===selectedOwner()"), "owner scope must use immutable owner id rather than display name");
+assert.ok(source.includes("مالک فایل اکسل (فقط آپلود)"), "import owner must be identified as import-only");
+assert.ok(source.includes("ownerScopedRecords().filter(r=>r.request_type==='employment')"), "employment export must honor selected owner scope");
