@@ -9,6 +9,7 @@ const source = readFileSync(file, "utf8");
 const syntax = spawnSync(process.execPath, ["--check", file], { encoding: "utf8" });
 assert.equal(syntax.status, 0, syntax.stderr || syntax.stdout);
 const context = { window: {} };
+runInNewContext(readFileSync(resolve("scripts/sales-stage-standard.js"), "utf8"), context);
 runInNewContext(source, context);
 const api = context.window.OnboxCollaborationRequests;
 assert.ok(api, "module API must be exposed");
