@@ -359,7 +359,7 @@ try {
     assert.equal(await row.locator('[data-edit="industry"]').inputValue(),"صنعت تست","industry persists after save");
     assert.equal(await app.evaluate(()=>window.__openedUnified??null),null,"inline save must never navigate to original page");
   }
-  const storedStage=await app.evaluate(async()=>{const {data}=await window.__unifiedPreviewDb.from("collaboration_requests").select("*").eq("id","c-a").maybeSingle();return {canonical:data.commercial_stage_code,legacy:data.sales_stage,status:data.request_status}});
+  const storedStage=await app.evaluate(async()=>{const {data:[r]}=await window.__unifiedPreviewDb.from("collaboration_requests").select("*").eq("id","c-a");return {canonical:r.commercial_stage_code,legacy:r.sales_stage,status:r.request_status}});
   assert.equal(storedStage.canonical,4,"commercial edit saves controlled stage");
   assert.equal(storedStage.legacy,"نیازسنجی","stage edit preserves original raw data");
   assert.equal(storedStage.status,"در حال پیگیری","status remains independently editable");

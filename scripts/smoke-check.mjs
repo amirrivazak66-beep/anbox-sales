@@ -72,6 +72,7 @@ try {
   if (unifiedCheck.status !== 0) errors.push("unified-leads.js: syntax error " + (unifiedCheck.stderr || unifiedCheck.stdout));
   else {
     const scope = { window: {} };
+    runInNewContext(readFileSync(join(root, "scripts/sales-stage-standard.js"), "utf8"), scope);
     runInNewContext(unifiedScript, scope);
     const normalize = scope.window.ManagerNegarUnifiedLeads.normalizeRows;
     const direct = [{id:"d1",owner_auth_id:"expert-a",company_name:"Direct A",phone:"1"},{id:"d2",owner_auth_id:"expert-b",company_name:"Direct B",phone:"2"}];
