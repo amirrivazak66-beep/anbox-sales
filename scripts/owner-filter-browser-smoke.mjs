@@ -5,6 +5,7 @@ const browser=await chromium.launch({headless:true,executablePath:process.env.PL
 try {
  const page=await browser.newPage({viewport:{width:1440,height:900}});
  await page.setContent('<main id="mount"></main>');
+ await page.addScriptTag({content:readFileSync('scripts/sales-stage-standard.js','utf8')});
  await page.addScriptTag({content:readFileSync('scripts/collaboration-requests.js','utf8')});
  await page.evaluate(()=>{
   const row=(id,owner,type,extra={})=>({id,external_id:id,owner_auth_id:owner,request_type:type,company:id,phone:'000',province:'تهران',request_status:'جدید',call_count:1,expert_name:'نام تاریخی مشترک',...extra});

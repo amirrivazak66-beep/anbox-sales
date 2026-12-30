@@ -28,6 +28,8 @@ jobs:
           NODE
       - name: Check collaboration request classification and import safety
         run: node scripts/collaboration-requests-smoke.mjs
+      - name: Check standardized stages and reports
+        run: node scripts/sales-stage-smoke.mjs
       - name: Check CRM and Excel feature markers
         run: |
           node <<'NODE'
@@ -51,3 +53,79 @@ jobs:
           if (missing.length) throw new Error('Missing features: ' + missing.join(', '));
           console.log('Feature marker checks OK');
           NODE
+  sales-stage-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-test-only
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test additive stage code against isolated PostgreSQL
+        run: |
+          set -eu
+          PG_CONTAINER="${{ job.services.postgres.id }}"
+          docker exec -i "$PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE TABLE public.collaboration_requests(
+            id int PRIMARY KEY,
+            request_type text,
+            sales_stage text,
+            request_status text,
+            notes text
+          );
+          INSERT INTO public.collaboration_requests VALUES
+            (1, 'commercial', 'legacy raw', 'completed', 'original note'),
+            (2, 'agency', 'not a commercial stage', 'new', 'agency note'),
+            (3, NULL, 'unclassified raw', 'new', 'unclassified note');
+          SQL
+          docker exec -i "$PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 < docs/COMMERCIAL_STAGE_CODE_SQL_REVIEW_ONLY.sql
+          docker exec -i "$PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+          DO $test$
+          DECLARE code integer; accepted boolean;
+          BEGIN
+            IF (SELECT count(*) FROM public.collaboration_requests WHERE commercial_stage_code IS NULL) <> 3 THEN
+              RAISE EXCEPTION 'No backfill allowed';
+            END IF;
+            FOR code IN 1..6 LOOP
+              UPDATE public.collaboration_requests SET commercial_stage_code=code WHERE id=1;
+              IF NOT EXISTS (SELECT 1 FROM public.collaboration_requests WHERE id=1 AND commercial_stage_code=code AND sales_stage='legacy raw' AND request_status='completed' AND notes='original note') THEN
+                RAISE EXCEPTION 'Valid stage or old data not preserved';
+              END IF;
+            END LOOP;
+            FOR code IN 0..7 LOOP
+              IF code BETWEEN 1 AND 6 THEN CONTINUE; END IF;
+              accepted:=false;
+              BEGIN
+                UPDATE public.collaboration_requests SET commercial_stage_code=code WHERE id=1;
+                accepted:=true;
+              EXCEPTION WHEN check_violation THEN NULL;
+              END;
+              IF accepted THEN RAISE EXCEPTION 'Invalid stage permitted'; END IF;
+            END LOOP;
+            FOR code IN 2..3 LOOP
+              accepted:=false;
+              BEGIN
+                UPDATE public.collaboration_requests SET commercial_stage_code=1 WHERE id=code;
+                accepted:=true;
+              EXCEPTION WHEN check_violation THEN NULL;
+              END;
+              IF accepted THEN RAISE EXCEPTION 'Noncommercial stage permitted'; END IF;
+            END LOOP;
+            accepted:=false;
+            BEGIN
+              UPDATE public.collaboration_requests SET request_type='agency' WHERE id=1;
+              accepted:=true;
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+            IF accepted THEN RAISE EXCEPTION 'Noncommercial request retained stage'; END IF;
+            UPDATE public.collaboration_requests SET request_type='agency',commercial_stage_code=NULL WHERE id=1;
+            IF (SELECT sales_stage FROM public.collaboration_requests WHERE id=1) <> 'legacy raw' THEN RAISE EXCEPTION 'Raw stage overwritten'; END IF;
+          END;
+          $test$;
+          SQL

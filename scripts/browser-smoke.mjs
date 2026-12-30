@@ -13,6 +13,7 @@ const server = createServer((req, res) => {
     "index.html": "text/html; charset=utf-8",
     "dashboard.html": "text/html; charset=utf-8",
     "scripts/unified-leads.js": "application/javascript; charset=utf-8",
+    "scripts/sales-stage-standard.js": "application/javascript; charset=utf-8",
     "assets/landing.css": "text/css; charset=utf-8",
     "assets/vazirmatn.woff2": "font/woff2",
   };
@@ -332,7 +333,7 @@ try {
   });
   await app.locator("#ul-status").filter({hasText:"۲ لید"}).waitFor({state:"visible",timeout:5000});
   // Both source types must edit and save *in the same row* without navigation.
-  for (const [key,stage,status] of [["commercial:c-a","مذاکره","در حال پیگیری"],["direct:d-a","2","در حال پیگیری"]]) {
+  for (const [key,stage,status] of [["commercial:c-a","4","در حال پیگیری"],["direct:d-a","2","در حال پیگیری"]]) {
     const row=app.locator('#ul-rows tr[data-record-key="'+key+'"]');
     assert.equal(await row.locator("[data-inline-open]").count(),0,"no edit trigger");
     assert.equal(await row.locator("[data-inline-save]").isDisabled(),true,"save disabled until change");
@@ -358,6 +359,10 @@ try {
     assert.equal(await row.locator('[data-edit="industry"]').inputValue(),"صنعت تست","industry persists after save");
     assert.equal(await app.evaluate(()=>window.__openedUnified??null),null,"inline save must never navigate to original page");
   }
+  const storedStage=await app.evaluate(async()=>{const {data:[r]}=await window.__unifiedPreviewDb.from("collaboration_requests").select("*").eq("id","c-a");return {canonical:r.commercial_stage_code,legacy:r.sales_stage,status:r.request_status}});
+  assert.equal(storedStage.canonical,4,"commercial edit saves controlled stage");
+  assert.equal(storedStage.legacy,"نیازسنجی","stage edit preserves original raw data");
+  assert.equal(storedStage.status,"در حال پیگیری","status remains independently editable");
   const beforeCancel=await app.locator('#ul-rows tr[data-record-key="commercial:c-a"]').innerText();
 
   await app.locator('#ul-rows tr[data-record-key="commercial:c-a"] [data-edit="nextAction"]').selectOption("ارسال تعرفه");
@@ -380,7 +385,7 @@ try {
   await app.evaluate(async()=>{
     const db=window.__unifiedPreviewDb;
     await db.from("leads").update({sales_stage:"۶"}).eq("id","d-a").select("id").maybeSingle();
-    await db.from("collaboration_requests").update({sales_stage:"عقد قرارداد"}).eq("id","c-a").select("id").maybeSingle();
+    await db.from("collaboration_requests").update({sales_stage:"عقد قرارداد",commercial_stage_code:null}).eq("id","c-a").select("id").maybeSingle();
   });
   await app.evaluate(()=>{
     window.ManagerNegarUnifiedLeads.mount(document.getElementById("unifiedLeadsMount"),{

@@ -1,21 +1,19 @@
 /* ManagerNegar: unified leads dashboard. Owner-scoped, inline edits update original records only. */
 (function(global){
 'use strict';
+const stageStandard=global.OnboxSalesStage;
+if(!stageStandard)throw Error('Sales-stage vocabulary must load before unified leads');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=n=>new Intl.NumberFormat('fa-IR').format(n);
 const pct=(n,total)=>total?Math.round(n*100/total):null;
-const STAGES=[['1','لیدسازی'],['2','تماس اولیه و امکان‌سنجی'],['3','ارسال نرخ‌نامه'],['4','جلسه مذاکره'],['5','ارسال پروپوزال'],['6','عقد قرارداد']];
+const STAGES=stageStandard.STAGES.map(s=>[String(s.code),s.label]);
 const SHIPMENT_RANGES=['100 تا 500','500 تا 1000','1000 تا 2000','2000 تا 5000','5000 تا 10000','10000 تا 20000'];
 const DIRECT_ACTIONS=['ارسال پروپوزال','برقراری جلسه مذاکره','جلسه متقاعد سازی','ارسال درفت قرارداد','عقد قرارداد','عدم توافق'];
 const COMMERCIAL_ACTIONS=['تماس مجدد','ارسال پیامک','ارسال واتساپ','ارسال تعرفه','ارسال پیش‌فاکتور','برگزاری جلسه','ارسال قرارداد','پیگیری قرارداد','بستن پرونده'];
-const stageCanonical=stage=>{
- const raw=asciiDigits(String(stage??'').trim()).replace(/\s+/g,' ');
- if(!raw)return 'نامشخص';
- const numbered=raw.match(/^([1-6])(?:[.\-)،]\s*(.*))?$/);
- if(numbered)return STAGES.find(([id])=>id===numbered[1])?.[1]??raw;
- return raw;
-};
-const stageLabel=(stage,source)=>stageCanonical(stage)==='نامشخص'?'—':stageCanonical(stage);
+const directStage=r=>stageStandard.classifyLegacy(r.stage,r.status);
+const commercialStage=r=>stageStandard.classify({request_type:'commercial',sales_stage:r.legacyStage,request_status:r.status,commercial_stage_code:r.stage||null});
+const rowStage=r=>r.source==='commercial'?commercialStage(r):directStage(r);
+const stageLabel=r=>rowStage(r).label;
 const asciiDigits=v=>String(v??'').replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632));
 const dateInputValue=v=>{const a=asciiDigits(v);return /^\d{4}-\d{2}-\d{2}$/.test(a)?a:'';};
 const norm=v=>String(v??'').trim().toLocaleLowerCase('fa');
@@ -25,7 +23,7 @@ function normalizeRows(direct,requests,profiles,isManager,userId){
  const allowed=r=>isManager||String(r.owner_auth_id)===String(userId);
  return [
   ...direct.filter(allowed).map(r=>({id:String(r.id),source:'direct',company:r.company_name||'—',phone:r.phone||'',ownerId:String(r.owner_auth_id||''),owner:names.get(String(r.owner_auth_id))||r.sales_expert||'—',stage:r.sales_stage||'',status:r.lead_status||'—',followup:toDate(r.followup_date),created:toDate(r.created_at),complete:!!(r.company_name&&r.phone&&r.owner_auth_id),planned:!!r.followup_date,monthlyShipments:r.monthly_shipments||'',contactName:r.contact_name||'',industry:r.industry||'',nextAction:r.next_action||'',followupRaw:r.followup_date||''})),
-  ...requests.filter(r=>r.request_type==='commercial'&&allowed(r)).map(r=>({id:String(r.id),source:'commercial',company:r.company||r.external_id||'—',phone:r.phone||'',ownerId:String(r.owner_auth_id||''),owner:names.get(String(r.owner_auth_id))||r.expert_name||'—',stage:r.sales_stage||'',status:r.request_status||'—',followup:toDate(r.next_followup_at)||toDate(r.next_followup_text),created:toDate(r.created_at),complete:!!(r.company&&r.phone&&r.owner_auth_id),planned:!!(r.next_followup_at||r.next_followup_text&&r.next_followup_text!=='ندارد'),monthlyShipments:r.monthly_shipments||'',contactName:r.contact_name||'',industry:r.industry||'',nextAction:r.next_action||'',followupRaw:r.next_followup_text||''}))
+  ...requests.filter(r=>r.request_type==='commercial'&&allowed(r)).map(r=>({id:String(r.id),source:'commercial',company:r.company||r.external_id||'—',phone:r.phone||'',ownerId:String(r.owner_auth_id||''),owner:names.get(String(r.owner_auth_id))||r.expert_name||'—',stage:String(stageStandard.parseCode(r.commercial_stage_code)??''),legacyStage:r.sales_stage||'',status:r.request_status||'—',followup:toDate(r.next_followup_at)||toDate(r.next_followup_text),created:toDate(r.created_at),complete:!!(r.company&&r.phone&&r.owner_auth_id),planned:!!(r.next_followup_at||r.next_followup_text&&r.next_followup_text!=='ندارد'),monthlyShipments:r.monthly_shipments||'',contactName:r.contact_name||'',industry:r.industry||'',nextAction:r.next_action||'',followupRaw:r.next_followup_text||''}))
  ];
 }
 function mount(host,{supabase,userId,isManager=false,onOpenRequest=()=>{},onOpenDirect=()=>{}}={}){
@@ -91,13 +89,13 @@ function mount(host,{supabase,userId,isManager=false,onOpenRequest=()=>{},onOpen
  const status=t=>{$('ul-status').textContent=t};
  const active=()=>{let v=rows.filter(r=>tab==='all'||r.source===tab);const q=norm($('ul-search').value),owner=$('ul-owner').value,stage=$('ul-stage').value,st=$('ul-status-filter').value,days=$('ul-date').value,source=$('ul-source').value;
   const cutoff=days==='all'?'':new Date(Date.now()-Number(days)*86400000).toISOString().slice(0,10);
-  return v.filter(r=>(!source||r.source===source)&&(!q||norm(r.company).includes(q)||norm(r.phone).includes(q))&&(!owner||r.ownerId===owner)&&(!stage||stageCanonical(r.stage)===stage)&&(!st||r.status===st)&&(!cutoff||(r.created&&r.created>=cutoff)));
+  return v.filter(r=>(!source||r.source===source)&&(!q||norm(r.company).includes(q)||norm(r.phone).includes(q))&&(!owner||r.ownerId===owner)&&(!stage||stageLabel(r)===stage)&&(!st||r.status===st)&&(!cutoff||(r.created&&r.created>=cutoff)));
  };
  const box=(label,n,icon,description='')=>'<article class="ul-stat"><div class="ul-stat-content"><small>'+esc(label)+'</small><strong>'+fmt(n)+'</strong>'+(description?'<span class="ul-stat-caption">'+esc(description)+'</span>':'')+'</div><span class="ul-stat-icon" aria-hidden="true">'+icon+'</span></article>';
  const fmtMoney=n=>n===null||n===undefined||n===''?'—':(Number.isFinite(Number(n))?fmt(Number(n))+' ریال':'—');
  const keyOf=r=>r.source+':'+r.id;
  const options=(values,current)=>[...new Set([String(current??''),...values.map(String)].filter(Boolean))].map(v=>'<option value="'+esc(v)+'"'+(String(current)===v?' selected':'')+'>'+esc(v)+'</option>').join('');
- const stageOptions=r=>r.source==='direct'?([...(STAGES.some(([id])=>id===String(r.stage))?[]:[[String(r.stage),'مرحله قبلی: '+String(r.stage)]]),...STAGES].filter(([id])=>id).map(([id,label])=>'<option value="'+esc(id)+'"'+(String(r.stage)===id?' selected':'')+'>'+esc(label)+'</option>').join('')):options([...new Set([...rows.filter(x=>x.source==='commercial').map(x=>x.stage).filter(Boolean),'جدید','تماس اولیه','نیازسنجی','معرفی خدمات','ارسال تعرفه','ساخت پنل','مذاکره','ارسال قرارداد','قرارداد منعقد شد','عدم همکاری'])],r.stage);
+ const stageOptions=r=>r.source==='direct'?([...(STAGES.some(([id])=>id===String(r.stage))?[]:[[String(r.stage),'مرحله قبلی: '+String(r.stage)]]),...STAGES].filter(([id])=>id).map(([id,label])=>'<option value="'+esc(id)+'"'+(String(r.stage)===id?' selected':'')+'>'+esc(label)+'</option>').join('')):'<option value=""'+(!r.stage?' selected':'')+'>'+esc('بدون تعیین دستی: '+stageLabel(r))+'</option>'+STAGES.map(([id,label])=>'<option value="'+esc(id)+'"'+(String(r.stage)===id?' selected':'')+'>'+esc(label)+'</option>').join('');
  const editingField=(field,label,control)=>'<label class="ul-inline-label">'+label+control+'</label>';
  const editable=r=>{
   const statuses=[...new Set(rows.filter(x=>x.source===r.source).map(x=>x.status).filter(Boolean)),'جدید','در حال پیگیری','در حال بررسی','در حال عقد قرارداد','تکمیل‌شده','ردشده'];
@@ -118,10 +116,12 @@ function mount(host,{supabase,userId,isManager=false,onOpenRequest=()=>{},onOpen
   const dateEl=tr.querySelector('[data-edit="followupRaw"]');
   const dateWasChanged=dateEl?.dataset.dateChanged==='true';
   const values={stage:v('stage'),status:v('status'),nextAction:v('nextAction'),monthlyShipments:v('monthlyShipments'),contactName:v('contactName'),industry:v('industry'),followupRaw:dateWasChanged?v('followupRaw'):r.followupRaw};
-  if(!values.stage||!values.status){status('مرحله فروش و وضعیت پیگیری باید مشخص باشند.');return;}
+  if((r.source==='direct'&&!values.stage)||!values.status){status('مرحله فروش لید مستقیم و وضعیت پیگیری باید مشخص باشند.');return;}
+  if(r.source==='commercial'&&values.stage&&stageStandard.parseCode(values.stage)===null){status('مرحله استاندارد فروش نامعتبر است.');return;}
   const payload=r.source==='direct'?
     {sales_stage:values.stage,lead_status:values.status,next_action:values.nextAction,followup_date:values.followupRaw,monthly_shipments:values.monthlyShipments,contact_name:values.contactName,industry:values.industry}:
-    {sales_stage:values.stage,request_status:values.status,next_action:values.nextAction,next_followup_text:values.followupRaw,monthly_shipments:values.monthlyShipments,contact_name:values.contactName,industry:values.industry};
+    {request_status:values.status,next_action:values.nextAction,next_followup_text:values.followupRaw,monthly_shipments:values.monthlyShipments,contact_name:values.contactName,industry:values.industry};
+  if(r.source==='commercial'&&values.stage!==r.stage)payload.commercial_stage_code=stageStandard.parseCode(values.stage); // Explicit changes only; legacy sales_stage remains untouched.
   const buttons=tr.querySelectorAll('[data-inline-save],[data-inline-cancel]');buttons.forEach(b=>b.disabled=true);savingKey=key;
   status('در حال ذخیره تغییرات '+r.company+'…');
   try{
@@ -172,10 +172,10 @@ function mount(host,{supabase,userId,isManager=false,onOpenRequest=()=>{},onOpen
    const st=norm(r.status),kind=/(قرارداد|تکمیل|موفق|انجام)/.test(st)?'good':/(پیگیری|انتظار|مذاکره)/.test(st)?'pending':'';
    const editing=true,controls=editable(r);
    const actions='<div class="ul-row-edit-actions"><button type="button" class="ul-save-btn" data-inline-save disabled>✓ ذخیره</button><button type="button" class="ul-cancel-btn" data-inline-cancel disabled>✕ لغو</button><button type="button" class="ul-delete-btn" data-inline-delete>حذف</button></div>';
-   return '<tr data-record-key="'+esc(keyOf(r))+'" class="ul-inline-active"><td class="ul-check-col"><input type="checkbox" class="ul-row-check" aria-label="انتخاب '+esc(r.company)+'"></td><td><strong class="ul-company">'+esc(r.company)+'</strong><div class="ul-muted">'+esc(r.phone)+'</div></td><td><span class="ul-source '+esc(r.source)+'">'+(r.source==='commercial'?'◈ درخواست همکاری':'↗ لید مستقیم')+'</span></td><td><span class="ul-owner-name">♙ '+esc(r.owner)+'</span></td><td>'+(editing?controls.stage:'<span class="ul-stage-badge">'+esc(stageLabel(r.stage,r.source))+'</span>')+'</td><td>'+(editing?controls.status:'<span class="ul-status-badge '+kind+'">'+esc(r.status)+'</span>')+'</td><td>'+(editing?controls.action:'<span class="ul-muted">'+esc(r.nextAction||'—')+'</span>')+'</td><td>'+(editing?controls.date:esc(r.followupRaw||r.followup||'—'))+'</td><td>'+controls.shipments+'</td><td>'+controls.contact+'</td><td>'+controls.industry+'</td><td>'+actions+'</td></tr>';
+   return '<tr data-record-key="'+esc(keyOf(r))+'" class="ul-inline-active"><td class="ul-check-col"><input type="checkbox" class="ul-row-check" aria-label="انتخاب '+esc(r.company)+'"></td><td><strong class="ul-company">'+esc(r.company)+'</strong><div class="ul-muted">'+esc(r.phone)+'</div></td><td><span class="ul-source '+esc(r.source)+'">'+(r.source==='commercial'?'◈ درخواست همکاری':'↗ لید مستقیم')+'</span></td><td><span class="ul-owner-name">♙ '+esc(r.owner)+'</span></td><td>'+(editing?controls.stage:'<span class="ul-stage-badge">'+esc(stageLabel(r))+'</span>')+'</td><td>'+(editing?controls.status:'<span class="ul-status-badge '+kind+'">'+esc(r.status)+'</span>')+'</td><td>'+(editing?controls.action:'<span class="ul-muted">'+esc(r.nextAction||'—')+'</span>')+'</td><td>'+(editing?controls.date:esc(r.followupRaw||r.followup||'—'))+'</td><td>'+controls.shipments+'</td><td>'+controls.contact+'</td><td>'+controls.industry+'</td><td>'+actions+'</td></tr>';
   }).join('');
   $('ul-rows').innerHTML=rowsHtml||'<tr><td colspan="12" class="ul-empty">لیدی با فیلترهای فعلی پیدا نشد.</td></tr>';
-  $('ul-grid-rows').innerHTML=current.length?current.map(r=>'<article class="ul-grid-card"><div class="ul-grid-card-head"><strong>'+esc(r.company)+'</strong><span class="ul-source '+esc(r.source)+'">'+(r.source==='commercial'?'درخواست همکاری':'لید مستقیم')+'</span></div><div class="ul-muted">'+esc(r.phone)+'</div><div class="ul-grid-card-meta"><span>کارشناس: '+esc(r.owner)+'</span><span>مرحله: '+esc(stageLabel(r.stage,r.source))+'</span><span>وضعیت: '+esc(r.status)+'</span><span>اقدام بعدی: '+esc(r.nextAction||'—')+'</span><span>پیگیری: '+esc(r.followupRaw||r.followup||'—')+'</span><span>مرسوله ماهیانه: '+esc(r.monthlyShipments||'—')+'</span><span>فرد تماس: '+esc(r.contactName||'—')+'</span><span>صنعت: '+esc(r.industry||'—')+'</span></div><button type="button" class="ul-action ul-row-action" data-inline-grid="'+esc(keyOf(r))+'">✎ ویرایش در جدول</button></article>').join(''):'<p class="ul-empty">لیدی با فیلترهای فعلی پیدا نشد.</p>';
+  $('ul-grid-rows').innerHTML=current.length?current.map(r=>'<article class="ul-grid-card"><div class="ul-grid-card-head"><strong>'+esc(r.company)+'</strong><span class="ul-source '+esc(r.source)+'">'+(r.source==='commercial'?'درخواست همکاری':'لید مستقیم')+'</span></div><div class="ul-muted">'+esc(r.phone)+'</div><div class="ul-grid-card-meta"><span>کارشناس: '+esc(r.owner)+'</span><span>مرحله: '+esc(stageLabel(r))+'</span><span>وضعیت: '+esc(r.status)+'</span><span>اقدام بعدی: '+esc(r.nextAction||'—')+'</span><span>پیگیری: '+esc(r.followupRaw||r.followup||'—')+'</span><span>مرسوله ماهیانه: '+esc(r.monthlyShipments||'—')+'</span><span>فرد تماس: '+esc(r.contactName||'—')+'</span><span>صنعت: '+esc(r.industry||'—')+'</span></div><button type="button" class="ul-action ul-row-action" data-inline-grid="'+esc(keyOf(r))+'">✎ ویرایش در جدول</button></article>').join(''):'<p class="ul-empty">لیدی با فیلترهای فعلی پیدا نشد.</p>';
   host.querySelectorAll('#ul-rows tr[data-record-key]').forEach(tr=>{
    const key=tr.dataset.recordKey;
    tr.querySelector('[data-edit="followupRaw"]')?.addEventListener('change',e=>{e.currentTarget.dataset.dateChanged='true'});
@@ -231,14 +231,14 @@ function mount(host,{supabase,userId,isManager=false,onOpenRequest=()=>{},onOpen
   const max=Math.max(1,...items.map(x=>x[1]));
   return '<section class="ul-card"><h3>'+esc(title)+'</h3>'+(items.length?items.map(([label,num])=>'<div class="ul-bar"><div class="ul-bar-label"><span>'+esc(label)+'</span><b>'+fmt(num)+'</b></div><div class="ul-track"><div class="ul-fill" style="width:'+Math.round(num/max*100)+'%"></div></div></div>').join(''):'<p class="ul-muted">داده‌ای برای نمایش وجود ندارد.</p>')+'</section>';
  }
- function tally(key){const m=new Map();view.forEach(r=>{const n=key==='stage'?stageCanonical(r.stage):(r[key]||'نامشخص');m.set(n,(m.get(n)||0)+1)});return [...m].sort((a,b)=>b[1]-a[1]).slice(0,10);}
+ function tally(key){const m=new Map();view.forEach(r=>{const n=key==='stage'?stageLabel(r):(r[key]||'نامشخص');m.set(n,(m.get(n)||0)+1)});return key==='stage'?[...STAGES.map(([,label])=>[label,m.get(label)||0]),[stageStandard.UNKNOWN,m.get(stageStandard.UNKNOWN)||0]].filter(x=>x[1]>0):[...m].sort((a,b)=>b[1]-a[1]).slice(0,10);}
  function donut(commercial,direct){
   const total=commercial+direct,share=pct(commercial,total)||0;
   return '<section class="ul-card"><h3>◉ تفکیک منبع لید</h3><div class="ul-donut-wrap"><div class="ul-donut" role="img" aria-label="سهم درخواست همکاری '+fmt(share)+' درصد" style="background:conic-gradient(#8d58f2 0 '+share+'%,#159ef2 '+share+'% 100%)"><div class="ul-donut-hole"><b>'+fmt(total)+'</b><small>لید</small></div></div><div class="ul-legend"><div class="ul-legend-row"><i class="ul-legend-dot" style="background:#8d58f2"></i>درخواست همکاری <b>'+fmt(commercial)+'</b></div><div class="ul-legend-row"><i class="ul-legend-dot" style="background:#159ef2"></i>لید مستقیم <b>'+fmt(direct)+'</b></div></div></div></section>';
  }
  function funnel(items){
   const palette=['#087ded','#0aa876','#cb8a19','#8548bb','#314cb6','#0a7195'],max=Math.max(1,...items.map(x=>x[1]));
-  return '<section class="ul-card"><h3>▽ توزیع مراحل فروش</h3>'+(items.length?'<div class="ul-funnel">'+items.slice(0,6).map(([name,num],i)=>'<div class="ul-funnel-step" style="width:'+Math.max(49,100-i*9)+'%;background:'+palette[i%palette.length]+'"><span>'+esc(name)+' <small>'+fmt(num)+' لید</small></span></div>').join('')+'</div>':'<p class="ul-muted">مرحله فروشی ثبت نشده است.</p>')+'<p class="ul-note">این نمودار توزیع مراحل است؛ نرخ تبدیل بین مراحل محسوب نمی‌شود.</p></section>';
+  return '<section class="ul-card"><h3>▽ توزیع مراحل فروش</h3>'+(items.length?'<div class="ul-funnel">'+items.map(([name,num],i)=>'<div class="ul-funnel-step" style="width:'+Math.max(49,100-i*9)+'%;background:'+palette[i%palette.length]+'"><span>'+esc(name)+' <small>'+fmt(num)+' لید</small></span></div>').join('')+'</div>':'<p class="ul-muted">مرحله فروشی ثبت نشده است.</p>')+'<p class="ul-note">این نمودار توزیع مراحل است؛ نرخ تبدیل بین مراحل محسوب نمی‌شود.</p></section>';
  }
  function verticalBars(title,items){
   const max=Math.max(1,...items.map(x=>x[1]));
@@ -247,7 +247,7 @@ function mount(host,{supabase,userId,isManager=false,onOpenRequest=()=>{},onOpen
  function drawAnalytics(){
   const area=$('ul-analysis-body');if(!area)return;
   const total=view.length,withPlan=view.filter(r=>r.planned).length,complete=view.filter(r=>r.complete).length,commercial=view.filter(r=>r.source==='commercial').length;
-  const direct=total-commercial,knownStage=view.filter(r=>r.stage).length,stages=tally('stage');
+  const direct=total-commercial,knownStage=view.filter(r=>rowStage(r).code!==null).length,stages=tally('stage');
   const middle=isManager?verticalBars('عملکرد کارشناسان',tally('owner')):verticalBars('مراحل لیدهای من',stages);
   area.innerHTML=
    '<div class="ul-analytics-section" data-analysis-section="gauges"><div class="ul-gauges">'+
@@ -281,7 +281,7 @@ function mount(host,{supabase,userId,isManager=false,onOpenRequest=()=>{},onOpen
   if(ld.error||cr.error||pr.error)throw Error((ld.error||cr.error||pr.error).message);
   profiles=pr.data||[];rows=normalizeRows(ld.data||[],cr.data||[],profiles,isManager,userId);
   const previous=$('ul-owner').value;const options=profiles.filter(p=>rows.some(r=>r.ownerId===String(p.id)));$('ul-owner').innerHTML='<option value="">همه کارشناسان</option>'+options.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.display_name||p.username)+'</option>').join('');$('ul-owner').value=options.some(p=>String(p.id)===previous)?previous:'';
-  const stages=[...new Set(rows.filter(r=>r.stage).map(r=>stageCanonical(r.stage)))].sort((a,b)=>a.localeCompare(b,'fa'));$('ul-stage').innerHTML='<option value="">همه مراحل</option>'+stages.map(v=>'<option value="'+esc(v)+'">'+esc(v)+'</option>').join('');
+  const stages=[...STAGES.map(([,label])=>label),stageStandard.UNKNOWN].filter(label=>rows.some(r=>stageLabel(r)===label));$('ul-stage').innerHTML='<option value="">همه مراحل</option>'+stages.map(v=>'<option value="'+esc(v)+'">'+esc(v)+'</option>').join('');
   const statuses=[...new Set(rows.map(r=>r.status).filter(Boolean))].sort();$('ul-status-filter').innerHTML='<option value="">همه وضعیت‌ها</option>'+statuses.map(v=>'<option>'+esc(v)+'</option>').join('');
   host.closest('#leads')?.classList.add('unified-active');
   status(fmt(rows.length)+' لید قابل مشاهده — برای ویرایش هر نوع لید، «ویرایش» همان ردیف را بزنید.');
@@ -305,7 +305,7 @@ function mount(host,{supabase,userId,isManager=false,onOpenRequest=()=>{},onOpen
  $('ul-page-size').onchange=()=>{pageSize=Number($('ul-page-size').value)||10;page=1;render()};
  $('ul-export').onclick=()=>{
    const titles=['شرکت','شماره تماس','منبع','کارشناس','مرحله فروش','وضعیت','تاریخ پیگیری','تعداد مرسوله ماهیانه','فرد تماس','صنعت'];
-   const lines=[titles,...view.map(r=>[r.company,r.phone,r.source==='commercial'?'درخواست همکاری':'لید مستقیم',r.owner,stageCanonical(r.stage),r.status,r.followup,r.monthlyShipments,r.contactName,r.industry])];
+   const lines=[titles,...view.map(r=>[r.company,r.phone,r.source==='commercial'?'درخواست همکاری':'لید مستقیم',r.owner,stageLabel(r),r.status,r.followup,r.monthlyShipments,r.contactName,r.industry])];
    const csv='\uFEFF'+lines.map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
    const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
    const link=global.document.createElement('a');link.href=url;link.download='managernegar-visible-leads.csv';global.document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);
