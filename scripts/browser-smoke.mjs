@@ -516,3 +516,6 @@ try {
   if (browser) await browser.close();
   await new Promise((resolveClose) => server.close(resolveClose));
 }
+
+// Run focused referral editor regression using synthetic records.
+await import("./referral-browser-smoke.mjs");
