@@ -519,3 +519,6 @@ try {
 
 // Run focused referral editor regression using synthetic records.
 await import("./referral-browser-smoke.mjs");
+
+// Run focused owner-scope regression using synthetic records.
+await import("./owner-filter-browser-smoke.mjs");
